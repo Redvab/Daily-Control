@@ -556,6 +556,8 @@
             <div class="flex items-center gap-2">
               <h2 class="text-lg sm:text-xl font-bold text-white">Vinted · Мой заработок и счёт</h2>
               <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-400/15 text-teal-200 border border-teal-300/30">Подработка</span>
+            </div>
+          </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div class="bg-white/5 border border-white/10 rounded-2xl px-3.5 py-2">
               <div class="text-[10px] uppercase tracking-wider text-slate-400">Всего заработано</div>
@@ -1962,6 +1964,16 @@
     let currentUser = null;
     let unsubscribeDoc = null;
     let isApplyingRemote = false;
+    let cloudAvailable = false;
+
+    function refreshSyncStatusText() {
+      if (!statusEl) return;
+      if (cloudAvailable && db && currentUser) {
+        statusEl.textContent = `Облако активно · Код: ${currentRoom}`;
+      } else {
+        statusEl.textContent = `Локально в браузере · Код: ${currentRoom} (облако недоступно на этом хостинге)`;
+      }
+    }
 
     function getRoomDocRef() {
       if (!db || !currentUser || !currentRoom) return null;
@@ -1974,9 +1986,12 @@
         unsubscribeDoc = null;
       }
       const docRef = getRoomDocRef();
-      if (!docRef) return;
+      if (!docRef) {
+        refreshSyncStatusText();
+        return;
+      }
 
-      if (statusEl) statusEl.textContent = `Синхронизация активна · Код: ${currentRoom}`;
+      refreshSyncStatusText();
 
       unsubscribeDoc = onSnapshot(
         docRef,
@@ -2003,7 +2018,8 @@
           }
         },
         () => {
-          if (statusEl) statusEl.textContent = `Локально (код: ${currentRoom})`;
+          cloudAvailable = false;
+          refreshSyncStatusText();
         }
       );
     }
@@ -2018,21 +2034,27 @@
           updatedAt: Date.now()
         });
       } catch (e) {
-        if (statusEl) statusEl.textContent = `Локально (код: ${currentRoom})`;
+        cloudAvailable = false;
+        refreshSyncStatusText();
       }
     };
 
     function switchRoom(newCode) {
       const clean = (newCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
       if (!clean) {
-        showToast('Введи корректный код комнаты (латиница и цифры).');
+        showToast('Введи корректный код комнаты (латиница, цифры, _ или -).');
         return;
       }
       currentRoom = clean;
       localStorage.setItem(ROOM_STORAGE_KEY, currentRoom);
       if (roomInput) roomInput.value = currentRoom;
       subscribeToRoom();
-      showToast(`Подключена комната: ${currentRoom}`);
+      refreshSyncStatusText();
+      if (cloudAvailable && db && currentUser) {
+        showToast(`Подключена облачная комната: ${currentRoom}`);
+      } else {
+        showToast(`Код «${currentRoom}» сохранён локально. Для синхронизации между MacBook и телефоном без конфига можно использовать экспорт/импорт.`);
+      }
     }
 
     if (applyBtn) {
@@ -2044,7 +2066,8 @@
 
     window.initCloudSync = async function () {
       if (typeof __firebase_config === 'undefined' || !__firebase_config) {
-        if (statusEl) statusEl.textContent = `Сохраняется в браузере · Код: ${currentRoom}`;
+        cloudAvailable = false;
+        refreshSyncStatusText();
         return;
       }
       try {
@@ -2060,10 +2083,14 @@
         }
         currentUser = auth.currentUser;
         if (currentUser) {
+          cloudAvailable = true;
           subscribeToRoom();
+        } else {
+          refreshSyncStatusText();
         }
       } catch (e) {
-        if (statusEl) statusEl.textContent = `Сохраняется в браузере · Код: ${currentRoom}`;
+        cloudAvailable = false;
+        refreshSyncStatusText();
       }
     };
 
@@ -2071,6 +2098,8 @@
       subscribeToRoom();
     } else if (typeof __firebase_config !== 'undefined' && __firebase_config && !db) {
       window.initCloudSync();
+    } else {
+      refreshSyncStatusText();
     }
   </script>
 </body>
