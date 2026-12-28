@@ -183,8 +183,8 @@
       padding: 2px 4px;
     }
     .dual-badge-hw {
-      background: rgba(14, 165, 233, 0.85);
-      color: #fff;
+      background: rgba(56, 189, 248, 0.85);
+      color: #082f49;
       padding: 2px 4px;
     }
 
@@ -192,6 +192,11 @@
       background: linear-gradient(135deg, rgba(20, 184, 166, 0.22), rgba(13, 148, 136, 0.12));
       border: 1px solid rgba(94, 234, 212, 0.35);
       box-shadow: 0 10px 25px rgba(13, 148, 136, 0.16);
+    }
+
+    .sync-pill {
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(56, 189, 248, 0.12));
+      border: 1px solid rgba(125, 211, 252, 0.35);
     }
 
     ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -273,6 +278,25 @@
         </button>
       </nav>
     </header>
+
+    <!-- Синхронизация между MacBook и телефоном -->
+    <section class="glass sync-pill px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="px-2 py-0.5 rounded-full font-bold bg-sky-400/20 text-sky-200 border border-sky-300/35">Облако</span>
+        <span id="sync-status-text" class="text-slate-200/85">Подключение...</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-slate-300/80">Код комнаты:</span>
+        <input id="sync-room-input" type="text" maxlength="24" placeholder="Например: my-2027-room"
+          class="w-36 sm:w-44 bg-slate-950/65 border border-white/15 rounded-full px-3 py-1 text-xs text-amber-200 font-semibold focus:outline-none focus:border-sky-300/60" />
+        <button id="sync-apply-btn" type="button" class="px-3 py-1 rounded-full bg-sky-300 text-slate-950 font-semibold hover:brightness-110 transition">
+          Подключить
+        </button>
+        <button id="sync-new-btn" type="button" class="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-medium transition">
+          Новый код
+        </button>
+      </div>
+    </section>
 
     <!-- Компактная панель Vinted: заработано и на счёте -->
     <section class="glass vinted-pill px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -769,10 +793,10 @@
 
   <script>
     // =====================================================
-    // СОСТОЯНИЕ И LOCALSTORAGE
+    // СОСТОЯНИЕ И ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ (FIRESTORE)
     // =====================================================
     const STORAGE_KEY = 'school_dashboard_2027_clean_v2';
-
+    const ROOM_STORAGE_KEY = 'school_dashboard_2027_sync_room';
     const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
     const DAY_LABELS = { mon: 'Пн', tue: 'Вт', wed: 'Ср', thu: 'Чт', fri: 'Пт', sat: 'Сб', sun: 'Вс' };
     const DAY_FULL_LABELS = {
@@ -934,38 +958,254 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch (e) {}
+      if (typeof window.pushStateToCloud === 'function') {
+        window.pushStateToCloud();
+      }
     }
 
-    function showToast(msg) {
+    function showToast(message) {
       const container = document.getElementById('toast-container');
-      const el = document.createElement('div');
-      el.className = 'glass px-4 py-2.5 text-xs sm:text-sm text-white font-medium shadow-xl border-amber-400/40 fade-in';
-      el.textContent = msg;
-      container.appendChild(el);
+      if (!container) return;
+      const toast = document.createElement('div');
+      toast.className = 'glass px-4 py-2.5 text-xs sm:text-sm font-medium text-white border border-amber-300/40 shadow-2xl fade-in';
+      toast.textContent = message;
+      container.appendChild(toast);
       setTimeout(() => {
-        el.style.opacity = '0';
-        el.style.transition = 'opacity 0.3s ease';
-        setTimeout(() => el.remove(), 300);
-      }, 2200);
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(6px)';
+        toast.style.transition = 'all 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 2400);
     }
 
-    // =====================================================
-    // ШАПКА И ДАТА
-    // =====================================================
     function updateDateHeader() {
-      const now = new Date();
-      let formatted = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-      formatted = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-      document.getElementById('current-date').textContent = formatted;
-
-      const endOf2027 = new Date(2027, 11, 31);
-      const diffDays = Math.max(0, Math.ceil((endOf2027 - now) / (1000 * 60 * 60 * 24)));
-      document.getElementById('days-left-text').textContent = `До конца 2027: ${diffDays} дн.`;
+      const dateEl = document.getElementById('current-date');
+      const badgeEl = document.getElementById('day-mode-badge');
+      if (!dateEl) return;
+      const months = [
+        'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+        'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
+      ];
+      const dayName = DAY_FULL_LABELS[jsDayToKey] || 'День';
+      dateEl.textContent = `${dayName}, ${todayObj.getDate()} ${months[todayObj.getMonth()]}`;
+      if (badgeEl) {
+        badgeEl.textContent = state.roughDay ? 'Бережный режим' : 'Фокус';
+      }
     }
 
-    // =====================================================
-    // ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
-    // =====================================================
+    function updateVintedUI() {
+      const earned = Number(state.vintedEarned) || 0;
+      const spent = Number(state.vintedSpent) || 0;
+      const balance = Number(state.vintedBalance) || 0;
+
+      const setText = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      };
+
+      setText('vinted-earned-display', formatEur(earned));
+      setText('vinted-balance-display', formatEur(balance));
+      setText('vinted-spent-display', formatEur(spent));
+      setText('vinted-card-earned', formatEur(earned));
+      setText('vinted-card-spent', formatEur(spent));
+
+      const balCardEl = document.getElementById('vinted-card-balance');
+      if (balCardEl) {
+        balCardEl.textContent = formatEur(balance);
+        balCardEl.className = balance < 0
+          ? 'text-lg font-bold text-rose-400'
+          : 'text-lg font-bold text-amber-300';
+      }
+
+      const adjInput = document.getElementById('vinted-balance-adjust');
+      if (adjInput && document.activeElement !== adjInput) {
+        adjInput.value = balance.toFixed(2);
+      }
+
+      const listEl = document.getElementById('vinted-sales-list');
+      if (!listEl) return;
+      listEl.innerHTML = '';
+
+      const sales = Array.isArray(state.vintedSales) ? state.vintedSales : [];
+      if (!sales.length) {
+        listEl.innerHTML = '<div class="text-xs text-slate-400 col-span-full">Операций по Vinted пока нет — добавь первую продажу или покупку выше.</div>';
+        return;
+      }
+
+      sales.slice(0, 6).forEach((tx, idx) => {
+        const isBuy = tx.type === 'buy';
+        const item = document.createElement('div');
+        item.className = 'flex items-center justify-between gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2';
+        item.innerHTML = `
+          <div class="truncate">
+            <span class="font-semibold ${isBuy ? 'text-rose-300' : 'text-teal-300'}">${isBuy ? '−' : '+'} ${formatEur(tx.amount)}</span>
+            <span class="text-slate-200 ml-1.5">${tx.item || (isBuy ? 'Покупка' : 'Продажа')}</span>
+          </div>
+          <button type="button" class="text-slate-400 hover:text-rose-300 text-sm px-1" aria-label="Удалить операцию">×</button>
+        `;
+        item.querySelector('button').addEventListener('click', () => {
+          state.vintedSales.splice(idx, 1);
+          updateDashboardUI();
+        });
+        listEl.appendChild(item);
+      });
+    }
+
+    function updateDashboardUI() {
+      updateDateHeader();
+
+      const waterGoal = state.waterGoal || 8;
+      const waterPct = Math.min(100, Math.max(0, (state.water / waterGoal) * 100));
+      const waterGoalEl = document.getElementById('water-goal-label');
+      const waterLiquidEl = document.getElementById('water-liquid');
+      if (waterGoalEl) waterGoalEl.textContent = `${state.water} из ${waterGoal}`;
+      if (waterLiquidEl) waterLiquidEl.style.height = `${waterPct}%`;
+
+      const sleepHours = calculateSleepHours(state.bedtime, state.wakeup);
+      const sleepDisplay = document.getElementById('sleep-hours-display');
+      const sleepStatus = document.getElementById('sleep-status-text');
+      const moonEmoji = document.getElementById('moon-emoji');
+      const bedInput = document.getElementById('sleep-bedtime');
+      const wakeInput = document.getElementById('sleep-wakeup');
+
+      if (bedInput && document.activeElement !== bedInput) bedInput.value = state.bedtime || '23:00';
+      if (wakeInput && document.activeElement !== wakeInput) wakeInput.value = state.wakeup || '07:00';
+      if (sleepDisplay) sleepDisplay.textContent = formatSleepDuration(sleepHours);
+
+      if (sleepStatus && moonEmoji) {
+        if (sleepHours >= 8) {
+          sleepStatus.textContent = 'Отличный сон';
+          moonEmoji.textContent = '🌕';
+        } else if (sleepHours >= 6.5) {
+          sleepStatus.textContent = 'Нормально, но можно побольше';
+          moonEmoji.textContent = '🌖';
+        } else {
+          sleepStatus.textContent = 'Маловато сна сегодня';
+          moonEmoji.textContent = '🌒';
+        }
+      }
+
+      const wInfo = getDayWorkoutInfo(jsDayToKey);
+      const wDayEl = document.getElementById('today-workout-day');
+      const wTitleEl = document.getElementById('today-workout-title');
+      const wMetaEl = document.getElementById('today-workout-meta');
+      const wEmojiEl = document.getElementById('today-workout-emoji');
+      const moveBtn = document.getElementById('move-toggle-btn');
+
+      if (wDayEl) wDayEl.textContent = DAY_LABELS[jsDayToKey] || 'Сегодня';
+      if (wTitleEl) wTitleEl.textContent = wInfo.isRest ? 'Rest' : wInfo.effectiveType;
+      if (wEmojiEl) wEmojiEl.textContent = wInfo.isRest ? '😴' : '💪';
+      if (wMetaEl) {
+        wMetaEl.textContent = wInfo.isRest
+          ? 'День отдыха и восстановления'
+          : (wInfo.done ? 'Выполнено сегодня ✓' : 'Запланировано на сегодня');
+      }
+      if (moveBtn) {
+        if (wInfo.isRest) {
+          moveBtn.disabled = true;
+          moveBtn.className = 'w-full h-9 rounded-full font-semibold text-xs px-3 bg-white/5 border border-white/10 text-slate-400 cursor-not-allowed';
+          moveBtn.textContent = 'Отдых';
+        } else {
+          moveBtn.disabled = false;
+          moveBtn.className = wInfo.done
+            ? 'w-full h-9 rounded-full font-semibold text-xs px-3 bg-emerald-400/25 hover:bg-emerald-400/35 border border-emerald-300/40 text-emerald-200 transition'
+            : 'w-full h-9 rounded-full font-semibold text-xs px-3 bg-white/10 hover:bg-white/20 border border-white/15 text-white transition';
+          moveBtn.textContent = wInfo.done ? '✓ Готово' : 'Отметить готово';
+        }
+      }
+
+      const cTitle = document.getElementById('challenge-title');
+      const cDots = document.getElementById('challenge-dots');
+      const cBtn = document.getElementById('challenge-btn');
+      if (cTitle) cTitle.textContent = `День ${state.challengeDay} из 7`;
+      if (cDots) {
+        cDots.innerHTML = '';
+        for (let i = 1; i <= 7; i++) {
+          const dot = document.createElement('span');
+          dot.className = `h-2 rounded-full transition-all ${
+            i <= state.challengeDay ? 'w-5 bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.7)]' : 'w-2 bg-white/25'
+          }`;
+          cDots.appendChild(dot);
+        }
+      }
+      if (cBtn) {
+        cBtn.disabled = state.challengeDay >= 7 || state.challengeDoneToday;
+        cBtn.textContent = state.challengeDay >= 7 ? 'Готово ✓' : (state.challengeDoneToday ? 'Засчитано ✓' : '+1 день');
+      }
+
+      renderTop3();
+      renderHabits();
+      updateVintedUI();
+
+      let points = 0;
+      points += Math.min(20, (state.water / waterGoal) * 20);
+      points += sleepHours >= 7.5 ? 20 : Math.max(5, (sleepHours / 7.5) * 20);
+
+      const topDone = state.top3.filter(t => t.done).length;
+      points += (topDone / Math.max(1, state.top3.length)) * 25;
+
+      const habDone = state.habits.filter(h => h.done).length;
+      points += (habDone / Math.max(1, state.habits.length)) * 20;
+
+      if (wInfo.isRest || wInfo.done) {
+        points += 15;
+      }
+
+      const score = Math.min(100, Math.round(points));
+      const scoreEl = document.getElementById('daily-score-value');
+      const ringEl = document.getElementById('score-ring');
+      const headerEl = document.getElementById('motivational-header');
+      const insightEl = document.getElementById('daily-insight');
+
+      if (scoreEl) scoreEl.textContent = String(score);
+      if (ringEl) {
+        const circumference = 439.82;
+        const offset = circumference - (circumference * score) / 100;
+        ringEl.style.strokeDashoffset = String(offset);
+        ringEl.setAttribute('stroke', score >= 60 ? 'url(#scoreAmberGrad)' : 'url(#scoreCoolGrad)');
+      }
+
+      if (headerEl) {
+        if (score >= 85) headerEl.textContent = 'Отличный день. Всё на месте.';
+        else if (score >= 45) headerEl.textContent = 'В процессе. Осталось задач.';
+        else headerEl.textContent = 'Начинаем день. Шаг за шагом.';
+      }
+
+      if (insightEl) {
+        if (sleepHours < 7) {
+          insightEl.textContent = 'Сегодня спал меньше 7 часов — выбери 1 главную задачу и не перегружай себя.';
+        } else if (state.water < 4) {
+          insightEl.textContent = 'Выпей стакан воды — это быстро помогает держать концентрацию на уроках.';
+        } else {
+          insightEl.textContent = 'Когда спишь 8 часов, запоминать формулы и правила намного легче.';
+        }
+      }
+
+      const streakEl = document.getElementById('streak-count');
+      if (streakEl) streakEl.textContent = '0';
+
+      const avgBalance = (state.lifeAreas.reduce((acc, a) => acc + a.score, 0) / Math.max(1, state.lifeAreas.length)) * 10;
+      const lifeMiniEl = document.getElementById('life-score-mini');
+      if (lifeMiniEl) lifeMiniEl.textContent = String(Math.round(avgBalance));
+
+      const roughBtn = document.getElementById('rough-day-btn');
+      if (roughBtn) {
+        roughBtn.className = state.roughDay
+          ? 'w-full py-2.5 px-4 rounded-full text-xs sm:text-sm font-semibold border transition-all bg-amber-400/25 border-amber-300/60 text-amber-200'
+          : 'w-full py-2.5 px-4 rounded-full text-xs sm:text-sm font-medium border transition-all bg-white/10 border-white/15 text-slate-100 hover:bg-white/20';
+      }
+
+      const daysLeftEl = document.getElementById('days-left-text');
+      if (daysLeftEl) {
+        const endOf2026 = new Date(2026, 11, 31);
+        const diffDays = Math.max(0, Math.ceil((endOf2026 - new Date()) / (1000 * 60 * 60 * 24)));
+        daysLeftEl.textContent = `${diffDays} дн. до 2027`;
+      }
+
+      saveState();
+    }
+
+    // Переключение вкладок
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.tab;
@@ -974,256 +1214,60 @@
         });
         btn.className = 'tab-btn whitespace-nowrap px-3.5 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold transition-all bg-white text-slate-900 shadow-lg';
 
-        document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.add('hidden'));
-        document.getElementById(`tab-${target}`).classList.remove('hidden');
-
-        if (target === 'calendar') renderCalendar();
-        if (target === 'workouts') renderWorkouts();
-        if (target === 'balance') renderLifeWheel();
-        if (target === 'year') renderGoals();
+        document.querySelectorAll('.tab-panel').forEach(panel => {
+          panel.classList.add('hidden');
+        });
+        const activePanel = document.getElementById(`tab-${target}`);
+        if (activePanel) {
+          activePanel.classList.remove('hidden');
+          activePanel.classList.remove('fade-in');
+          void activePanel.offsetWidth;
+          activePanel.classList.add('fade-in');
+        }
       });
     });
 
-    // =====================================================
-    // ВКЛАДКА 1: СЕГОДНЯ
-    // =====================================================
-    function calculateDailyScore() {
-      const goalWater = state.roughDay ? 5 : state.waterGoal;
-      const waterPts = Math.min(1, state.water / goalWater) * 20;
-      const sleepHours = calculateSleepHours(state.bedtime, state.wakeup);
-      const goalSleep = state.roughDay ? 6 : 8;
-      const sleepPts = Math.min(1, sleepHours / goalSleep) * 20;
-      const todayW = getDayWorkoutInfo(jsDayToKey);
-      const movePts = (todayW.isRest || todayW.done) ? 20 : 0;
-      const topDone = state.top3.filter(t => t.done).length;
-      const topPts = (topDone / Math.max(1, state.top3.length)) * 20;
-      const habitsDone = state.habits.filter(h => h.done).length;
-      const habitsPts = state.habits.length ? (habitsDone / state.habits.length) * 20 : 20;
-      return Math.round(waterPts + sleepPts + movePts + topPts + habitsPts);
-    }
-
-    function getTaskWord(n) {
-      if (n % 10 === 1 && n % 100 !== 11) return 'задача';
-      if ([2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)) return 'задачи';
-      return 'задач';
-    }
-
-    function updateDashboardUI() {
-      const score = calculateDailyScore();
-      const ring = document.getElementById('score-ring');
-      const circumference = 2 * Math.PI * 70;
-      ring.style.strokeDashoffset = circumference - (score / 100) * circumference;
-
-      if (score >= 70) {
-        ring.setAttribute('stroke', 'url(#scoreAmberGrad)');
-        ring.style.filter = 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.55))';
-      } else {
-        ring.setAttribute('stroke', 'url(#scoreCoolGrad)');
-        ring.style.filter = 'drop-shadow(0 0 8px rgba(96, 165, 250, 0.35))';
-      }
-      document.getElementById('daily-score-value').textContent = score;
-
-      const todayW = getDayWorkoutInfo(jsDayToKey);
-      const remaining = state.top3.filter(t => !t.done).length + state.habits.filter(h => !h.done).length + (todayW.isRest || todayW.done ? 0 : 1);
-      const header = document.getElementById('motivational-header');
-      header.textContent = (score >= 98 || remaining === 0)
-        ? 'Всё выполнено! Красавчик!'
-        : `В процессе. Осталось ${remaining} ${getTaskWord(remaining)}.`;
-
-      const badge = document.getElementById('day-mode-badge');
-      const roughBtn = document.getElementById('rough-day-btn');
-      if (state.roughDay) {
-        badge.textContent = 'Бережный режим';
-        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-400/20 border border-amber-300/40 text-amber-200';
-        roughBtn.textContent = 'Бережный режим включён';
-        roughBtn.className = 'w-full py-2.5 px-4 rounded-full text-xs sm:text-sm font-semibold border transition-all bg-amber-400/25 border-amber-300/40 text-amber-200';
-      } else {
-        badge.textContent = 'Фокус';
-        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-medium bg-white/10 border border-white/15 text-slate-100';
-        roughBtn.textContent = 'Тяжёлый день?';
-        roughBtn.className = 'w-full py-2.5 px-4 rounded-full text-xs sm:text-sm font-medium border transition-all bg-white/10 border-white/15 text-slate-100 hover:bg-white/20';
-      }
-
-      // Вода
-      const wGoal = state.roughDay ? 5 : state.waterGoal;
-      document.getElementById('water-goal-label').textContent = `${state.water} из ${wGoal}`;
-      document.getElementById('water-liquid').style.height = `${Math.min(100, Math.round((state.water / wGoal) * 100))}%`;
-
-      // Сон (авто-расчёт по времени)
-      const sleepHours = calculateSleepHours(state.bedtime, state.wakeup);
-      document.getElementById('sleep-bedtime').value = state.bedtime;
-      document.getElementById('sleep-wakeup').value = state.wakeup;
-      document.getElementById('sleep-hours-display').textContent = formatSleepDuration(sleepHours);
-      document.getElementById('sleep-goal-label').textContent = state.roughDay ? 'Цель 6ч' : 'Цель 8ч';
-      const sleepStatus = document.getElementById('sleep-status-text');
-      const moonEmoji = document.getElementById('moon-emoji');
-      if (sleepHours >= 7.5) {
-        sleepStatus.textContent = 'Отличный сон';
-        moonEmoji.textContent = '🌕';
-      } else if (sleepHours >= 6) {
-        sleepStatus.textContent = 'Хорошо';
-        moonEmoji.textContent = '🌖';
-      } else {
-        sleepStatus.textContent = 'Лучше лечь раньше';
-        moonEmoji.textContent = '🌒';
-      }
-
-      // Тренировка дня
-      document.getElementById('today-workout-day').textContent = DAY_LABELS[jsDayToKey];
-      document.getElementById('today-workout-title').textContent = jsDayToKey === 'wed'
-        ? `${todayW.effectiveType} (ср)`
-        : todayW.effectiveType;
-      document.getElementById('today-workout-emoji').textContent = todayW.isRest ? '😴' : '💪';
-      document.getElementById('today-workout-meta').textContent = todayW.isRest
-        ? (jsDayToKey === 'wed' ? 'Длинный день в школе' : 'Восстановление')
-        : 'Тренировочный день';
-
-      const moveBtn = document.getElementById('move-toggle-btn');
-      if (todayW.isRest) {
-        moveBtn.disabled = true;
-        moveBtn.className = 'w-full h-9 rounded-full font-semibold text-xs px-3 transition-all flex items-center justify-center gap-1.5 bg-white/5 border border-white/10 text-slate-400 cursor-not-allowed';
-        moveBtn.textContent = 'День отдыха';
-      } else if (todayW.done) {
-        moveBtn.disabled = false;
-        moveBtn.className = 'w-full h-9 rounded-full font-semibold text-xs px-3 transition-all flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-300 to-orange-400 text-slate-950 shadow-lg shadow-amber-500/30';
-        moveBtn.textContent = '✓ Выполнено';
-      } else {
-        moveBtn.disabled = false;
-        moveBtn.className = 'w-full h-9 rounded-full font-semibold text-xs px-3 transition-all flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/20 border border-white/15 text-white';
-        moveBtn.textContent = 'Отметить готово';
-      }
-
-      // 7-дневный челлендж
-      const chTitle = document.getElementById('challenge-title');
-      const chBtn = document.getElementById('challenge-btn');
-      if (state.challengeDay >= 7) {
-        chTitle.textContent = 'Ты справился!';
-        chBtn.textContent = 'Челлендж завершён';
-        chBtn.className = 'px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-lg bg-gradient-to-r from-amber-300 to-orange-400 text-slate-950';
-      } else {
-        chTitle.textContent = `День ${state.challengeDay} из 7`;
-        chBtn.textContent = state.challengeDoneToday ? 'Отмечено сегодня ✓' : '+1 день';
-        chBtn.className = state.challengeDoneToday
-          ? 'px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-lg bg-amber-400/25 border border-amber-300/40 text-amber-200'
-          : 'px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-lg bg-white text-slate-900 hover:bg-amber-100';
-      }
-      renderChallengeDots();
-
-      document.getElementById('streak-count').textContent = state.streak;
-      const avgLife = state.lifeAreas.reduce((acc, a) => acc + a.score, 0) / state.lifeAreas.length;
-      document.getElementById('life-score-mini').textContent = Math.round(avgLife * 10);
-
-      renderTop3();
-      renderHabits();
-      renderVinted();
-      saveState();
-    }
-
-    function renderVinted() {
-      const earned = Number(state.vintedEarned) || 0;
-      const spent = Number(state.vintedSpent) || 0;
-      const balance = Number(state.vintedBalance) || 0;
-
-      const earnedTop = document.getElementById('vinted-earned-display');
-      const spentTop = document.getElementById('vinted-spent-display');
-      const balTop = document.getElementById('vinted-balance-display');
-      const earnedCard = document.getElementById('vinted-card-earned');
-      const spentCard = document.getElementById('vinted-card-spent');
-      const balCard = document.getElementById('vinted-card-balance');
-      const balInput = document.getElementById('vinted-balance-adjust');
-
-      if (earnedTop) earnedTop.textContent = formatEur(earned);
-      if (spentTop) spentTop.textContent = formatEur(spent);
-      if (balTop) {
-        balTop.textContent = formatEur(balance);
-        balTop.className = `font-bold ml-1 ${balance < 0 ? 'text-rose-400' : 'text-amber-300'}`;
-      }
-      if (earnedCard) earnedCard.textContent = formatEur(earned);
-      if (spentCard) spentCard.textContent = formatEur(spent);
-      if (balCard) {
-        balCard.textContent = formatEur(balance);
-        balCard.className = `text-lg font-bold ${balance < 0 ? 'text-rose-400' : 'text-amber-300'}`;
-      }
-      if (balInput && document.activeElement !== balInput) {
-        balInput.value = balance.toFixed(2);
-      }
-
-      const listEl = document.getElementById('vinted-sales-list');
-      if (!listEl) return;
-      listEl.innerHTML = '';
-
-      if (!state.vintedSales || state.vintedSales.length === 0) {
-        listEl.innerHTML = '<div class="text-xs text-slate-400 col-span-full">Операций пока нет — добавь продажу или покупку выше.</div>';
-        return;
-      }
-
-      state.vintedSales.slice(0, 6).forEach(tx => {
-        const isBuy = tx.type === 'buy';
-        const item = document.createElement('div');
-        item.className = 'flex items-center justify-between gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2';
-        item.innerHTML = `
-          <div class="truncate">
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded mr-1 ${isBuy ? 'bg-rose-500/20 text-rose-200' : 'bg-teal-500/20 text-teal-200'}">${isBuy ? 'Покупка' : 'Продажа'}</span>
-            <span class="font-semibold text-white">${tx.title}</span>
-            <span class="text-[11px] text-slate-400 ml-1.5">${tx.date}</span>
-          </div>
-          <span class="font-bold shrink-0 ${isBuy ? 'text-rose-300' : 'text-teal-300'}">${isBuy ? '-' : '+'}${formatEur(tx.amount)}</span>
-        `;
-        listEl.appendChild(item);
-      });
-    }
-
+    // Форма Vinted (продажи и покупки)
     document.getElementById('vinted-quick-form').addEventListener('submit', e => {
       e.preventDefault();
       const typeSelect = document.getElementById('vinted-tx-type');
-      const titleInput = document.getElementById('vinted-item-input');
-      const amountInput = document.getElementById('vinted-amount-input');
-      const amount = parseFloat(amountInput.value);
-      if (!Number.isFinite(amount) || amount <= 0) return;
+      const itemInput = document.getElementById('vinted-item-input');
+      const amtInput = document.getElementById('vinted-amount-input');
 
-      const txType = typeSelect.value === 'buy' ? 'buy' : 'sale';
-      const title = titleInput.value.trim() || (txType === 'buy' ? 'Покупка на Vinted' : 'Продажа на Vinted');
+      const txType = typeSelect ? typeSelect.value : 'sale';
+      const itemName = itemInput ? itemInput.value.trim() : '';
+      const amount = parseFloat(amtInput ? amtInput.value : '0');
+      if (Number.isNaN(amount) || amount <= 0) return;
+
+      const rounded = Math.round(amount * 100) / 100;
+      if (!Array.isArray(state.vintedSales)) state.vintedSales = [];
 
       if (txType === 'buy') {
-        state.vintedSpent = (Number(state.vintedSpent) || 0) + amount;
-        state.vintedBalance = (Number(state.vintedBalance) || 0) - amount;
-        showToast(`Vinted: -${formatEur(amount)} со счёта`);
+        state.vintedSpent = Math.round(((Number(state.vintedSpent) || 0) + rounded) * 100) / 100;
+        state.vintedBalance = Math.round(((Number(state.vintedBalance) || 0) - rounded) * 100) / 100;
+        state.vintedSales.unshift({ id: Date.now(), type: 'buy', item: itemName || 'Покупка на Vinted', amount: rounded });
+        showToast(`Покупка −${formatEur(rounded)} записана!`);
       } else {
-        state.vintedEarned = (Number(state.vintedEarned) || 0) + amount;
-        state.vintedBalance = (Number(state.vintedBalance) || 0) + amount;
-        showToast(`Vinted: +${formatEur(amount)} на счёт!`);
+        state.vintedEarned = Math.round(((Number(state.vintedEarned) || 0) + rounded) * 100) / 100;
+        state.vintedBalance = Math.round(((Number(state.vintedBalance) || 0) + rounded) * 100) / 100;
+        state.vintedSales.unshift({ id: Date.now(), type: 'sale', item: itemName || 'Продажа на Vinted', amount: rounded });
+        showToast(`Продажа +${formatEur(rounded)} добавлена!`);
       }
 
-      state.vintedSales = [
-        { id: Date.now(), type: txType, title, amount, date: todayKey },
-        ...(state.vintedSales || [])
-      ];
-
-      titleInput.value = '';
-      amountInput.value = '';
+      if (itemInput) itemInput.value = '';
+      if (amtInput) amtInput.value = '';
       updateDashboardUI();
     });
 
     document.getElementById('vinted-save-balance').addEventListener('click', () => {
-      const balInput = document.getElementById('vinted-balance-adjust');
-      const val = parseFloat(balInput.value);
-      if (!Number.isFinite(val)) return;
-      state.vintedBalance = val;
-      showToast(`Баланс счёта обновлён: ${formatEur(val)}`);
+      const adjInput = document.getElementById('vinted-balance-adjust');
+      if (!adjInput) return;
+      const val = parseFloat(adjInput.value);
+      if (Number.isNaN(val)) return;
+      state.vintedBalance = Math.round(val * 100) / 100;
       updateDashboardUI();
+      showToast(`Баланс счёта обновлён: ${formatEur(state.vintedBalance)}`);
     });
-
-    function renderChallengeDots() {
-      const container = document.getElementById('challenge-dots');
-      container.innerHTML = '';
-      for (let i = 1; i <= 7; i++) {
-        const dot = document.createElement('div');
-        dot.className = `w-2.5 h-2.5 rounded-full transition-all ${
-          i <= state.challengeDay ? 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.8)]' : 'bg-white/20'
-        }`;
-        container.appendChild(dot);
-      }
-    }
 
     function renderTop3() {
       const list = document.getElementById('top3-list');
@@ -1475,9 +1519,8 @@
           : '<span class="text-sky-300 font-semibold">ДЗ</span>';
         row.innerHTML = `<span class="truncate">${tag} · <span class="text-slate-300">${ev.date}</span> — <b>${ev.subject}</b>: ${ev.topic}</span>`;
         row.addEventListener('click', () => {
-          const [py, pm] = ev.date.split('-').map(Number);
-          calViewYear = py;
-          calViewMonth = pm - 1;
+          const [py, pm, pd] = ev.date.split('-').map(Number);
+          calWeekAnchor = getMondayOfWeek(new Date(py, pm - 1, pd));
           calSelectedDate = ev.date;
           renderCalendar();
         });
@@ -1888,6 +1931,147 @@
     renderWorkouts();
     renderLifeWheel();
     renderGoals();
+    window.initCloudSync?.();
+  </script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const statusEl = document.getElementById('sync-status-text');
+    const roomInput = document.getElementById('sync-room-input');
+    const applyBtn = document.getElementById('sync-apply-btn');
+    const newBtn = document.getElementById('sync-new-btn');
+
+    function generateRoomCode() {
+      const part1 = Math.random().toString(36).substring(2, 6);
+      const part2 = Math.random().toString(36).substring(2, 6);
+      return `day2027-${part1}-${part2}`;
+    }
+
+    let currentRoom = localStorage.getItem(ROOM_STORAGE_KEY);
+    if (!currentRoom) {
+      currentRoom = generateRoomCode();
+      localStorage.setItem(ROOM_STORAGE_KEY, currentRoom);
+    }
+    if (roomInput) roomInput.value = currentRoom;
+
+    let db = null;
+    let currentUser = null;
+    let unsubscribeDoc = null;
+    let isApplyingRemote = false;
+
+    function getRoomDocRef() {
+      if (!db || !currentUser || !currentRoom) return null;
+      return doc(db, 'artifacts', appId, 'public', 'data', `sync_rooms_${currentRoom}`, 'dashboard_state');
+    }
+
+    function subscribeToRoom() {
+      if (unsubscribeDoc) {
+        unsubscribeDoc();
+        unsubscribeDoc = null;
+      }
+      const docRef = getRoomDocRef();
+      if (!docRef) return;
+
+      if (statusEl) statusEl.textContent = `Синхронизация активна · Код: ${currentRoom}`;
+
+      unsubscribeDoc = onSnapshot(
+        docRef,
+        (snap) => {
+          if (snap.exists()) {
+            const remoteData = snap.data()?.payload;
+            if (remoteData && typeof remoteData === 'object') {
+              isApplyingRemote = true;
+              const merged = { ...JSON.parse(JSON.stringify(DEFAULT_STATE)), ...remoteData };
+              merged.streak = 0;
+              state = merged;
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+              } catch (e) {}
+              updateDashboardUI();
+              renderCalendar();
+              renderWorkouts();
+              renderLifeWheel();
+              renderGoals();
+              isApplyingRemote = false;
+            }
+          } else {
+            pushStateToCloud();
+          }
+        },
+        () => {
+          if (statusEl) statusEl.textContent = `Локально (код: ${currentRoom})`;
+        }
+      );
+    }
+
+    window.pushStateToCloud = async function () {
+      if (isApplyingRemote) return;
+      const docRef = getRoomDocRef();
+      if (!docRef) return;
+      try {
+        await setDoc(docRef, {
+          payload: JSON.parse(JSON.stringify(state)),
+          updatedAt: Date.now()
+        });
+      } catch (e) {
+        if (statusEl) statusEl.textContent = `Локально (код: ${currentRoom})`;
+      }
+    };
+
+    function switchRoom(newCode) {
+      const clean = (newCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+      if (!clean) {
+        showToast('Введи корректный код комнаты (латиница и цифры).');
+        return;
+      }
+      currentRoom = clean;
+      localStorage.setItem(ROOM_STORAGE_KEY, currentRoom);
+      if (roomInput) roomInput.value = currentRoom;
+      subscribeToRoom();
+      showToast(`Подключена комната: ${currentRoom}`);
+    }
+
+    if (applyBtn) {
+      applyBtn.addEventListener('click', () => switchRoom(roomInput?.value));
+    }
+    if (newBtn) {
+      newBtn.addEventListener('click', () => switchRoom(generateRoomCode()));
+    }
+
+    window.initCloudSync = async function () {
+      if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+        if (statusEl) statusEl.textContent = `Сохраняется в браузере · Код: ${currentRoom}`;
+        return;
+      }
+      try {
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        db = getFirestore(app);
+
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+        currentUser = auth.currentUser;
+        if (currentUser) {
+          subscribeToRoom();
+        }
+      } catch (e) {
+        if (statusEl) statusEl.textContent = `Сохраняется в браузере · Код: ${currentRoom}`;
+      }
+    };
+
+    if (currentUser === null && db !== null) {
+      subscribeToRoom();
+    } else if (typeof __firebase_config !== 'undefined' && __firebase_config && !db) {
+      window.initCloudSync();
+    }
   </script>
 </body>
 </html>
